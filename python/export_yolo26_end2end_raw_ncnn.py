@@ -2,10 +2,13 @@ import argparse
 import sys
 from pathlib import Path
 from types import MethodType
+
 import torch
 
 
-def _patch_postprocess_identity(model):
+def _patch_postprocess_identity(model) -> int:
+    # Avoid torch.topk in end2end heads for NCNN export by making postprocess an identity op.
+    # This keeps one2one (end2end) decoding, but outputs raw predictions (B, anchors, 4+nc) or (B, anchors, 4+nc+nm).
     def _identity_postprocess(self, preds):
         return preds
 
@@ -17,9 +20,9 @@ def _patch_postprocess_identity(model):
     return patched
 
 
-def main():
+def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--weights", default="yolo26n-seg.pt", help="Path to YOLO26-seg .pt weights")
+    ap.add_argument("--weights", default="yolo26n.pt", help="Path to YOLO26(.pt) weights (detect or seg)")
     ap.add_argument("--imgsz", type=int, default=640, help="Export image size")
     ap.add_argument("--max-det", type=int, default=300, help="Max detections (only affects model attrs)")
     ap.add_argument("--half", action="store_true", help="Export FP16")
@@ -28,15 +31,19 @@ def main():
         default=None,
         help="Output directory (default: <weights_stem>_ncnn_e2e_raw_model)",
     )
+    ap.add_argument(
+        "--ultralytics",
+        default="/data/temp40/ultralytics",
+        help="Optional local Ultralytics checkout path for strict alignment",
+    )
     args = ap.parse_args()
 
-    ul_path = Path("/data/temp40/ultralytics")
+    ul_path = Path(args.ultralytics)
     if ul_path.exists():
         sys.path.insert(0, str(ul_path))
 
     from ultralytics import YOLO  # noqa: E402
-    from ultralytics.nn.modules.head import Detect  # noqa: E402
-    from ultralytics.nn.modules.head import Segment  # noqa: E402
+    from ultralytics.nn.modules.head import Detect, Segment  # noqa: E402
 
     weights = Path(args.weights)
     out_dir = Path(args.out_dir) if args.out_dir else Path(f"{weights.stem}_ncnn_e2e_raw_model")
@@ -92,3 +99,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
